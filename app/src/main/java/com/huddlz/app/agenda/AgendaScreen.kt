@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,12 +27,17 @@ import com.huddlz.app.ui.Header
 import com.huddlz.app.ui.HuddlRow
 import com.huddlz.app.ui.Loading
 import com.huddlz.app.ui.Message
+import com.huddlz.app.ui.ScrollToTop
 import com.huddlz.app.ui.dayHeading
+import com.huddlz.app.ui.sideRoom
+import kotlinx.coroutines.flow.Flow
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AgendaScreen(model: AgendaViewModel, openHuddl: (String) -> Unit, signIn: () -> Unit, explore: () -> Unit) {
+fun AgendaScreen(model: AgendaViewModel, tabTaps: Flow<Unit>, openHuddl: (String) -> Unit, signIn: () -> Unit, explore: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
+    val list = rememberLazyListState()
+    ScrollToTop(list, tabTaps)
     LifecycleResumeEffect(model) {
         model.load()
         onPauseOrDispose {}
@@ -38,13 +46,16 @@ fun AgendaScreen(model: AgendaViewModel, openHuddl: (String) -> Unit, signIn: ()
     Column(Modifier.fillMaxSize()) {
         Header("Agenda")
         if (!state.signedIn) {
-            Message(R.drawable.ic_calendar_month, "Sign in to see your agenda", "When you RSVP to a huddl, it shows up here.", "Sign in", signIn)
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Message(R.drawable.ic_calendar_month, "Sign in to see your agenda", "When you RSVP to a huddl, it shows up here.", "Sign in", signIn)
+            }
             return@Column
         }
         PullToRefreshBox(state.refreshing, { model.load(refreshing = true) }, Modifier.fillMaxSize()) {
             LazyColumn(
                 Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
+                list,
+                contentPadding = PaddingValues(start = sideRoom(), end = sideRoom(), top = 12.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 val days = state.days

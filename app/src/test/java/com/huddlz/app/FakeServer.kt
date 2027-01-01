@@ -38,7 +38,8 @@ class FakeServer : ExternalResource() {
                 requests += request
                 // The real server turns away a JSON:API body whose content type says anything more.
                 val isJsonApi = request.url.encodedPath.startsWith("/api/json")
-                if (isJsonApi && request.body != null && request.headers["Content-Type"] != "application/vnd.api+json") return json("{}", 415)
+                val hasBody = (request.body?.size ?: 0) > 0
+                if (isJsonApi && hasBody && request.headers["Content-Type"] != "application/vnd.api+json") return json("{}", 415)
                 return answer(request)
             }
         }

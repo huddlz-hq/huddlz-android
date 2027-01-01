@@ -111,6 +111,7 @@ private fun text(size: Int, line: Int, weight: Int = 450) =
 private val Type = Typography(
     headlineLarge = display(34, 38),
     headlineMedium = display(28, 32),
+    headlineSmall = display(22, 26),
     titleLarge = display(20, 24),
     titleMedium = text(16, 22, 700),
     titleSmall = text(14, 20, 600),

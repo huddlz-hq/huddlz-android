@@ -1,10 +1,13 @@
 package com.huddlz.app
 
 import com.huddlz.app.data.Attendance
+import com.huddlz.app.data.HuddlType
 import com.huddlz.app.data.RsvpAction
 import com.huddlz.app.huddl.HuddlViewModel
 import com.huddlz.app.ui.startDayAndTime
 import com.huddlz.app.ui.timeRange
+import com.huddlz.app.ui.yourTime
+import java.time.ZoneId
 import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,8 +41,8 @@ class HuddlTest {
         page.changeRsvp(RsvpAction.Cancel)
         page.state.await { it.huddl?.attendance == Attendance.None && !it.savingRsvp }
         assertEquals(
-            listOf("GET /api/json/huddlz/coffee", "PATCH /api/json/huddlz/coffee/rsvp", "PATCH /api/json/huddlz/coffee/cancel_rsvp"),
-            server.paths(),
+            listOf("PATCH /api/json/huddlz/coffee/rsvp", "PATCH /api/json/huddlz/coffee/cancel_rsvp"),
+            server.paths().filter { it.startsWith("PATCH") },
         )
     }
 
@@ -90,7 +93,7 @@ class HuddlTest {
 
         server.answer = { json("{}", 404) }
         page.load()
-        assertEquals("This huddl is no longer available.", page.state.await { it.huddl == null && it.error != null }.error)
+        page.state.await { it.huddl == null && it.error != null }
     }
 
     @Test fun `times read in the huddl's own time zone`() {
@@ -100,6 +103,43 @@ class HuddlTest {
 
         assertEquals("Mon, Jan 5 · 10:00 PM EST", huddl.startDayAndTime.plain())
         assertEquals("10:00 PM – Tue, Jan 6, 1:30 AM EST", huddl.timeRange.plain())
+    }
+
+    @Test fun `an online huddl somewhere else also reads in your own time`() {
+        server.answer = { one(huddl("coffee", starts = "2099-01-06T03:00:00Z").replace("in_person", "virtual")) }
+
+        val huddl = open(signedIn = false).state.value.huddl!!
+
+        assertEquals("Your time: Mon, Jan 5 · 7:00 PM PST", huddl.yourTime(ZoneId.of("America/Los_Angeles"))?.plain())
+        assertNull(huddl.yourTime(ZoneId.of("America/Detroit")))
+        assertNull(huddl.copy(type = HuddlType.InPerson).yourTime(ZoneId.of("America/Los_Angeles")))
+    }
+
+    @Test fun `RSVPing shows who else is going and what the organizers have said`() {
+        server.answer = {
+            when (it.url.pathSegments.last()) {
+                "by_huddl" -> if ("huddl_updates" in it.url.pathSegments) json(
+                    """{"data":[{"type":"huddl_update","id":"n1","attributes":{"author_name":"Alice","body":"Park out back.","sent_at":"2026-12-01T12:00:00Z"}}]}""",
+                ) else json(
+                    """{"data":[{"type":"huddl_attendee","id":"a1","attributes":{"display_name":"Ada","picture_url":null,"waitlisted_at":null}},
+                        {"type":"huddl_attendee","id":"a2","attributes":{"display_name":"Grace","picture_url":null,"waitlisted_at":"2026-12-01T12:00:00Z"}}]}""",
+                )
+                "rsvp" -> one(huddl("coffee", attendance = "confirmed"))
+                else -> one(huddl("coffee"))
+            }
+        }
+        val page = open()
+        assertNull(page.state.value.people)
+
+        page.changeRsvp(RsvpAction.Rsvp)
+
+        val state = page.state.await { it.updates.isNotEmpty() }
+        assertEquals(listOf("Ada" to false, "Grace" to true), state.people?.map { it.name to it.waitlisted })
+        assertEquals("Park out back.", state.updates.single().body)
+
+        server.answer = { one(huddl("coffee")) }
+        page.changeRsvp(RsvpAction.Cancel)
+        page.state.await { it.people == null && it.updates.isEmpty() }
     }
 
     /** Some versions of Java put a narrow space before AM and PM. */

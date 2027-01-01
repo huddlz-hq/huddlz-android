@@ -1,7 +1,9 @@
 package com.huddlz.app.ui
 
 import com.huddlz.app.data.Huddl
+import com.huddlz.app.data.HuddlType
 import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -22,6 +24,12 @@ val Huddl.startTime: String get() = "${clock.format(start)} ${zoneName.format(st
 
 /** "Mon, Jan 4 · 7:00 AM EST" */
 val Huddl.startDayAndTime: String get() = "${shortDay.format(start)} · $startTime"
+
+/** "Your time: Mon, Jan 4 · 5:00 AM PST", for joining online from a place where the clock reads differently. */
+fun Huddl.yourTime(here: ZoneId = ZoneId.systemDefault()): String? {
+    if (type == HuddlType.InPerson || here.rules.getOffset(startsAt) == zone.rules.getOffset(startsAt)) return null
+    return "Your time: ${copy(zone = here).startDayAndTime}"
+}
 
 /** "Monday, January 4" */
 val Huddl.startDay: String get() = longDay.format(start)

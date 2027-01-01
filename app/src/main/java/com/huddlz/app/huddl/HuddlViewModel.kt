@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.huddlz.app.data.ApiException
 import com.huddlz.app.data.Attendance
+import com.huddlz.app.data.Attendee
 import com.huddlz.app.data.Huddl
+import com.huddlz.app.data.HuddlUpdate
 import com.huddlz.app.data.Huddlz
 import com.huddlz.app.data.RsvpAction
 import kotlinx.coroutines.Job
@@ -26,6 +28,9 @@ data class HuddlState(
     /** An RSVP was turned away because every spot is taken. */
     val full: Boolean = false,
     val rsvpError: String? = null,
+    /** Null unless this person is going or waitlisted, since only they can see who else is. */
+    val people: List<Attendee>? = null,
+    val updates: List<HuddlUpdate> = emptyList(),
 )
 
 class HuddlViewModel(private val id: String, private val huddlz: Huddlz) : ViewModel() {
@@ -51,6 +56,7 @@ class HuddlViewModel(private val id: String, private val huddlz: Huddlz) : ViewM
             try {
                 val huddl = huddlz.huddl(id)
                 _state.update { it.copy(huddl = huddl, full = it.full && huddl.attendance == Attendance.None) }
+                loadPeople(huddl)
             } catch (e: ApiException) {
                 // What is already on screen is more useful than an error in its place.
                 _state.update { if (it.huddl == null || e is ApiException.NotFound) it.copy(huddl = null, error = e.message) else it }
@@ -66,12 +72,28 @@ class HuddlViewModel(private val id: String, private val huddlz: Huddlz) : ViewM
             try {
                 val huddl = huddlz.changeRsvp(id, action)
                 _state.update { it.copy(huddl = huddl, full = false) }
+                loading = launch { loadPeople(huddl) }
             } catch (e: ApiException) {
                 val full = action == RsvpAction.Rsvp && e.message == FULL
                 _state.update { it.copy(full = full, rsvpError = e.message.takeUnless { full }) }
             } finally {
                 _state.update { it.copy(savingRsvp = false) }
             }
+        }
+    }
+
+    /** Extras: when they don't arrive, the page is still worth reading without them. */
+    private suspend fun loadPeople(huddl: Huddl) {
+        if (huddl.attendance == Attendance.None && !huddl.organizedByMe) {
+            _state.update { it.copy(people = null, updates = emptyList()) }
+            return
+        }
+        try {
+            val people = huddlz.attendees(id)
+            _state.update { it.copy(people = people) }
+            val updates = huddlz.updates(id)
+            _state.update { it.copy(updates = updates) }
+        } catch (_: ApiException) {
         }
     }
 

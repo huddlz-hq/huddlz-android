@@ -19,6 +19,7 @@ data class Huddl(
     val status: HuddlStatus,
     val cancellationReason: String?,
     val attendance: Attendance,
+    val organizedByMe: Boolean,
     /** Present only for organizers and people going, while the huddl hasn't ended. */
     val joinLink: String?,
     val group: Group?,
@@ -35,7 +36,15 @@ data class Huddl(
         (status == HuddlStatus.Upcoming || status == HuddlStatus.InProgress) && endsAt > now
 }
 
-data class Group(val id: String, val name: String, val slug: String)
+data class Group(
+    val id: String,
+    val name: String,
+    val slug: String,
+    val description: String? = null,
+    val location: String? = null,
+    val imageUrl: String? = null,
+    val ownedByMe: Boolean = false,
+)
 
 @Serializable
 enum class HuddlType(val label: String) {
@@ -76,10 +85,38 @@ data class Search(
     val text: String = "",
     val dates: DateFilter = DateFilter.Upcoming,
     val type: HuddlType? = null,
+    val place: Place? = null,
+    val miles: Int = 25,
 )
 
+/** Somewhere to look for huddlz near. */
+data class Place(val name: String, val latitude: Double, val longitude: Double)
+
 /** `next` is the query of the API's link to the following page. */
-data class HuddlPage(val huddlz: List<Huddl>, val next: String?)
+data class Page<T>(val items: List<T>, val next: String?)
+
+enum class Membership { None, Member, Owner }
+
+/** Someone with a spot, or waiting for one. */
+data class Attendee(val id: String, val name: String, val pictureUrl: String?, val waitlisted: Boolean)
+
+/** Word from the organizers to people going. */
+data class HuddlUpdate(val id: String, val author: String, val body: String, val sentAt: Instant)
+
+data class BlockedPerson(val id: String, val name: String)
+
+/** What a report or a block is about: whoever organizes a huddl, or owns a group. */
+sealed interface Subject {
+    val id: String
+
+    data class Organizer(override val id: String) : Subject
+    data class GroupOwner(override val id: String) : Subject
+}
+
+enum class ReportReason(val value: String, val label: String, val detail: String) {
+    Spam("spam", "Spam or advertising", "Promotions, coin listings, affiliate links, fake huddlz."),
+    Other("other", "Other", "Anything else huddlz staff should look at."),
+}
 
 @Serializable
 data class User(val id: String, val email: String, val displayName: String? = null, val avatarUrl: String? = null)
@@ -88,6 +125,9 @@ data class User(val id: String, val email: String, val displayName: String? = nu
 data class SavedSession(val token: String, val user: User)
 
 // What the JSON:API sends, before it becomes the types above.
+
+@Serializable
+internal data class Links(val next: String? = null)
 
 @Serializable
 internal data class HuddlDocument(val data: HuddlResource, val included: List<GroupResource> = emptyList()) {
@@ -100,17 +140,51 @@ internal data class HuddlListDocument(
     val included: List<GroupResource> = emptyList(),
     val links: Links = Links(),
 ) {
-    @Serializable
-    data class Links(val next: String? = null)
-
     fun toHuddlz() = data.map { it.toHuddl(included) }
 }
 
 @Serializable
+internal data class GroupDocument(val data: GroupResource)
+
+@Serializable
+internal data class GroupListDocument(val data: List<GroupResource>, val links: Links = Links())
+
+@Serializable
 internal data class GroupResource(val id: String, val attributes: Attributes) {
     @Serializable
-    data class Attributes(val name: String, val slug: String)
+    data class Attributes(
+        val name: String,
+        val slug: String,
+        val description: String? = null,
+        val location: String? = null,
+        val imageUrl: String? = null,
+        val ownedByMe: Boolean? = null,
+    )
+
+    fun toGroup() = Group(
+        id, attributes.name, attributes.slug, attributes.description.orNull(), attributes.location.orNull(),
+        attributes.imageUrl, attributes.ownedByMe == true,
+    )
 }
+
+/** A list of things the app needs only the ids, or the ids and attributes, of. */
+@Serializable
+internal data class ListDocument<A>(val data: List<Resource<A>>)
+
+@Serializable
+internal data class Resource<A>(val id: String, val attributes: A)
+
+@Serializable
+internal class NoAttributes
+
+@Serializable
+internal data class AttendeeAttributes(val displayName: String? = null, val pictureUrl: String? = null, val waitlistedAt: String? = null)
+
+@Serializable
+internal data class UpdateAttributes(val authorName: String? = null, val body: String, val sentAt: String)
+
+@Serializable
+internal data class BlockAttributes(val blockedUserName: String? = null)
 
 @Serializable
 internal data class HuddlResource(val id: String, val attributes: Attributes, val relationships: Relationships? = null) {
@@ -121,12 +195,14 @@ internal data class HuddlResource(val id: String, val attributes: Attributes, va
         val startsAt: String,
         val endsAt: String,
         val timeZone: String,
-        val eventType: HuddlType,
+        // The defaults stand in for kinds the server adds after this version of the app.
+        val eventType: HuddlType = HuddlType.InPerson,
         val physicalLocation: String? = null,
         val imageUrl: String? = null,
-        val status: HuddlStatus,
+        val status: HuddlStatus = HuddlStatus.Upcoming,
         val cancellationReason: String? = null,
         val attendanceState: Attendance? = null,
+        val organizedByMe: Boolean? = null,
         val visibleVirtualLink: String? = null,
     )
 
@@ -139,23 +215,23 @@ internal data class HuddlResource(val id: String, val attributes: Attributes, va
     @Serializable
     data class Identifier(val id: String)
 
-    fun toHuddl(groups: List<GroupResource>): Huddl {
-        val host = groups.find { it.id == relationships?.group?.data?.id }
-        return Huddl(
-            id = id,
-            title = attributes.title,
-            description = attributes.description?.trim()?.ifEmpty { null },
-            startsAt = Instant.parse(attributes.startsAt),
-            endsAt = Instant.parse(attributes.endsAt),
-            zone = runCatching { ZoneId.of(attributes.timeZone) }.getOrDefault(ZoneOffset.UTC),
-            type = attributes.eventType,
-            address = attributes.physicalLocation?.trim()?.ifEmpty { null },
-            imageUrl = attributes.imageUrl,
-            status = attributes.status,
-            cancellationReason = attributes.cancellationReason?.trim()?.ifEmpty { null },
-            attendance = attributes.attendanceState ?: Attendance.None,
-            joinLink = attributes.visibleVirtualLink?.trim()?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
-            group = host?.let { Group(it.id, it.attributes.name, it.attributes.slug) },
-        )
-    }
+    fun toHuddl(groups: List<GroupResource>) = Huddl(
+        id = id,
+        title = attributes.title,
+        description = attributes.description.orNull(),
+        startsAt = Instant.parse(attributes.startsAt),
+        endsAt = Instant.parse(attributes.endsAt),
+        zone = runCatching { ZoneId.of(attributes.timeZone) }.getOrDefault(ZoneOffset.UTC),
+        type = attributes.eventType,
+        address = attributes.physicalLocation.orNull(),
+        imageUrl = attributes.imageUrl,
+        status = attributes.status,
+        cancellationReason = attributes.cancellationReason.orNull(),
+        attendance = attributes.attendanceState ?: Attendance.None,
+        organizedByMe = attributes.organizedByMe == true,
+        joinLink = attributes.visibleVirtualLink.orNull()?.takeIf { it.startsWith("https://") || it.startsWith("http://") },
+        group = groups.find { it.id == relationships?.group?.data?.id }?.toGroup(),
+    )
 }
+
+private fun String?.orNull() = this?.trim()?.ifEmpty { null }
