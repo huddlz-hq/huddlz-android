@@ -41,6 +41,7 @@ import com.huddlz.app.data.Huddlz
 import com.huddlz.app.data.ReportReason
 import com.huddlz.app.data.Subject
 import com.huddlz.app.ui.Form
+import com.huddlz.app.ui.FormError
 import com.huddlz.app.ui.PrimaryButton
 import com.huddlz.app.ui.RoundButton
 import com.huddlz.app.ui.Symbol
@@ -122,7 +123,7 @@ private fun ReportSheet(subject: Subject, close: () -> Unit, send: suspend (Repo
                 minLines = 3,
                 shape = MaterialTheme.shapes.small,
             )
-            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            FormError(state)
             PrimaryButton("Send report", Modifier.fillMaxWidth(), busy = state.busy) {
                 form.submit(done = { close(); context.toast("Thanks. We’ve received your report.") }) { send(reason, details) }
             }
